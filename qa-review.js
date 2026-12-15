@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '3.1.1';
+  const VERSION = '3.1.2';
   const SCRIPT_URL = 'https://honest-family.github.io/qa-review-kit/qa-review.js';
   const me = document.currentScript;
   const boot = (me && me.dataset && me.dataset.boot) || '';
@@ -53,6 +53,7 @@
   // 3.1.0 (2026-11-16) — 주소 뒤 ?develop=on 으로 들어온다(대표: "내부 검수 전문가 그거는 ?develop=on으로 들어가게"). 그 사이트의 최신 검수를 대시보드에서 받아 연다.
   // 검수 링크(해독 키)는 회사 IP에서만 내려오고, 다른 곳에서는 이 브라우저에 열어 둔 검수가 있을 때만 이어서 연다. 끄기는 ?develop=off (예전 #qa=on·off·검수 링크도 그대로).
   // [AI에게 보내기]는 회사 IP가 아니면 서버가 거절하고 "허용되지 않은 ip입니다. 회사 ip로 전환 후 재시도해주세요."를 띄운다(주소 규칙을 알아낸 사람이 일을 시키지 못하게).
+  // 3.1.2 (2026-12-15) — 검수 화면 안에서 옮겨 다니면 주소창도 같이 바뀐다(대표: "왜 검수링크로 보면 url이 이동을 안해?"). 주소를 복사하거나 새로고침해도 보던 화면이 열린다.
   const DEVELOP_PARAM = 'develop';
   const STATUS = { todo: '검토 전', needs: '고칠 것', done: '검토 완료', drop: '삭제' };
   const FILE_MAX = 100 * 1024 * 1024;
@@ -1229,6 +1230,7 @@ a.fl:hover{background:#e5e7eb}
       const startUrl = opts.src && !carried && it && it.url && !it.outside && sameOrigin(it.url) ? it.url : here;
       if (opts.frame !== false && window.top === window && !this.shell) {
         this.loadingSince = Date.now();
+        this.baseUrl = location.href;
         this.shell = new Shell(this.onFrameLoad, sameOrigin(startUrl) ? startUrl : location.href.split('#')[0]);
       }
       if (this.shell) this.ensureHide(document);
@@ -1247,6 +1249,12 @@ a.fl:hover{background:#e5e7eb}
       if (href && sameOrigin(href)) this.state.lastUrl = href;
       local.set(KEY + this.spec.id, { v: 1, spec: this.raw, state: this.state, savedAt: Date.now(), src: this.src || '' });
       this.pushSoon();
+    }
+
+    // 주소창을 틀 안 화면 주소에 맞춘다. 사이트(Next 등)가 바꿔 둔 history.replaceState 를 부르면 뒤에 숨은 화면까지 따라 움직이므로 브라우저 원래 것을 쓴다
+    setAddress(url) {
+      if (!url || url === location.href || !sameOrigin(url)) return;
+      attempt(() => History.prototype.replaceState.call(history, history.state, '', url), null);
     }
 
     destroy(opts) {
@@ -1269,7 +1277,11 @@ a.fl:hover{background:#e5e7eb}
       session.put(ON, null);
       this.host.remove();
       const href = this.shell ? this.shell.href() : '';
-      if (this.shell) this.shell.destroy();
+      if (this.shell) {
+        this.shell.destroy();
+        // 뒤에 숨어 있던 화면이 다시 보이므로 주소도 그 화면 것으로 돌려놓는다(아래에서 보던 화면으로 옮겨 간다)
+        this.setAddress(this.baseUrl);
+      }
       this.shell = null;
       app = null;
       if (!keep && href && sameOrigin(href) && pageKey(href) !== pageKey(location.href)) location.href = href;
@@ -1818,6 +1830,7 @@ a.fl:hover{background:#e5e7eb}
       this.draw();
       this.autoScroll();
       const href = this.href();
+      if (this.shell) this.setAddress(href);
       if (href && href !== this.lastHref) {
         this.lastHref = href;
         this.save();
