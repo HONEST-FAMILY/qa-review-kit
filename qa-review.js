@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '3.1.2';
+  const VERSION = '3.2.0';
   const SCRIPT_URL = 'https://honest-family.github.io/qa-review-kit/qa-review.js';
   const me = document.currentScript;
   const boot = (me && me.dataset && me.dataset.boot) || '';
@@ -85,7 +85,11 @@
   const CLICKABLE = 'a,button,[role="button"],label,summary';
   const MEANINGFUL = 'input,select,textarea,img,video,svg,canvas,h1,h2,h3,h4,h5,h6,p,li,td,th,dt,dd,figure,blockquote';
   const SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1 };
-  const STOP_EVENTS = ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'keydown', 'keyup', 'keypress', 'input', 'focusin', 'focusout', 'contextmenu'];
+  const STOP_EVENTS = ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'wheel', 'keydown', 'keyup', 'keypress', 'input', 'focusin', 'focusout', 'contextmenu'];
+  const PIN_EVENTS = ['contextmenu', 'pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'click', 'selectstart', 'mouseout'];
+  const LONG_PRESS_MS = 520;
+  const PINNED = 'qa-review-pinned';
+  const PRESS_TIP = 'qa-review-presstip';
   const ICON = {
     phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>',
     chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
@@ -286,6 +290,74 @@
     }
     if (node === doc.body) parts.unshift('body');
     return parts.join(' > ');
+  };
+  const words = (el) => {
+    const out = [];
+    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const w = t.data.replace(/\s+/g, ' ').trim();
+      if (w) out.push(w);
+    }
+    return out.join(' ');
+  };
+  const rowOf = (el) => {
+    const own = squash(textOf(el)).length;
+    let p = el.parentElement;
+    for (let i = 0; p && p !== el.ownerDocument.body && i < 6; i += 1, p = p.parentElement) {
+      if (squash(words(p)).length > own + 1) return p;
+    }
+    return null;
+  };
+  const repeated = (el) => {
+    const own = squash(labelOf(el));
+    if (!own) return false;
+    const same = el.ownerDocument.getElementsByTagName(el.tagName);
+    let n = 0;
+    for (let i = 0; i < same.length && n < 2; i += 1) if (squash(labelOf(same[i])) === own) n += 1;
+    return n > 1;
+  };
+  const rowText = (el) => {
+    const row = rowOf(el);
+    if (!row) return '';
+    const own = words(el).split(' ');
+    return words(row).split(' ').filter((w) => w.length > 1 && !own.includes(w)).slice(0, 3).join(' ').slice(0, 80);
+  };
+  const inRow = (el, ctx) => {
+    if (!ctx) return true;
+    const row = rowOf(el);
+    const text = row ? words(row) : '';
+    return ctx.split(' ').every((w) => text.includes(w));
+  };
+  const whereIn = (el) => {
+    const doc = el.ownerDocument;
+    const parts = [];
+    const add = (t) => {
+      const x = String(t || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (x && !parts.includes(x)) parts.push(x);
+    };
+    const h1 = doc.querySelector('h1');
+    if (h1 && isShown(h1)) add(textOf(h1));
+    Array.from(doc.querySelectorAll('[role="tab"][aria-selected="true"],button[aria-pressed="true"]')).filter(isShown).slice(0, 3).forEach((t) => add(textOf(t)));
+    const dialog = el.closest('[role="dialog"],dialog,[aria-modal="true"]');
+    const head = dialog && dialog.querySelector('h1,h2,h3');
+    if (head) add(textOf(head));
+    for (let p = el.parentElement, i = 0; p && p !== doc.body && i < 8; p = p.parentElement, i += 1) {
+      const h = p.querySelector('h2,h3,h4');
+      if (h && !h.contains(el) && textOf(h).trim()) {
+        add(textOf(h));
+        break;
+      }
+    }
+    return parts.join(' › ').slice(0, 200);
+  };
+  const deviceNow = () => {
+    const ua = navigator.userAgent || '';
+    const touchMac = /Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+    const os = /Windows/.test(ua) ? '윈도우' : /iPhone|iPod/.test(ua) ? 'iOS' : /iPad/.test(ua) || touchMac ? 'iPadOS' : /Mac OS X/.test(ua) ? '맥' : /Android/.test(ua) ? '안드로이드' : /CrOS/.test(ua) ? '크롬OS' : /Linux/.test(ua) ? '리눅스' : '';
+    const browser = /KAKAOTALK/i.test(ua) ? '카카오톡 안 브라우저' : /NAVER/.test(ua) ? '네이버 앱' : /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /Whale/.test(ua) ? '웨일'
+      : /Edg(e|A|iOS)?\//.test(ua) ? '엣지' : /OPR\//.test(ua) ? '오페라' : /Firefox|FxiOS/.test(ua) ? '파이어폭스' : /CriOS|Chrome/.test(ua) ? '크롬' : /Safari/.test(ua) ? '사파리' : '';
+    const device = /iPad/.test(ua) || touchMac || (/Android/.test(ua) && !/Mobile/.test(ua)) ? '태블릿' : /Mobi|iPhone|iPod/.test(ua) ? '휴대폰' : 'PC';
+    return { device, os, browser };
   };
 
   const fromBase64Url = (s) => {
@@ -640,6 +712,18 @@
     c.left = c.todo + c.needs;
     return c;
   };
+  const MODE_NAME = { split: '나란히 보기', full: '겹쳐 보기', mobile: '휴대폰 폭' };
+  const pinLines = (pin) => {
+    if (!pin.no) return [`     위치: ${pin.path} · ${pin.desc}${pin.selector ? ` · ${pin.selector}` : ''}`];
+    const env = pin.env || {};
+    const screen = [env.w && env.h ? `${env.w}×${env.h}` : '', MODE_NAME[env.mode] || '', env.device, env.os, env.browser].filter(Boolean).join(' · ');
+    const out = [
+      `     핀 ${pin.no} · ${pin.desc} · ${pin.path}`,
+      `       자리: ${pin.selector || '-'}${pin.text ? ` · 글 '${oneLine(pin.text)}'` : ''}${pin.ctx ? ` · 줄 '${pin.ctx}'` : ''}${pin.where ? ` · 열린 곳 ${pin.where}` : ''}`,
+    ];
+    if (screen) out.push(`       화면: ${screen}`);
+    return out;
+  };
   const buildExport = (spec, state, name) => {
     const items = state.items;
     const units = spec.units.filter((u) => u.kind !== 'end');
@@ -667,7 +751,7 @@
         freshOf(u, items).forEach((x) => {
           const it = about(u, x);
           out.push(`   - ${x.c.by} · ${stamp(x.c.at)}${it ? ` [확인: ${oneLine(it.title)}${it.url ? ` ${it.url}` : ''}]` : ''}: ${oneLine(x.c.text) || '(파일만 붙임)'}`);
-          if (x.c.pin) out.push(`     위치: ${x.c.pin.path} · ${x.c.pin.desc}${x.c.pin.selector ? ` · ${x.c.pin.selector}` : ''}`);
+          if (x.c.pin) out.push(...pinLines(x.c.pin));
           filesOf(x.c).forEach((f) => out.push(`     첨부: ${oneLine(f.name || '파일')} ${f.url}`));
         });
       });
@@ -724,7 +808,8 @@ svg{display:block}
 @keyframes qf{50%{box-shadow:0 0 0 2px #fff,0 0 0 10px rgba(220,38,38,.35)}}
 .card{position:absolute;pointer-events:auto;background:#fff;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 60px -18px rgba(15,23,42,.5),0 0 0 1px rgba(15,23,42,.07);animation:qin .22s cubic-bezier(.2,.8,.2,1)}
 @keyframes qin{from{opacity:0;transform:translateY(6px)}}
-.box{right:12px;bottom:12px;width:388px;max-height:calc(100vh - 24px);border:1px solid #dc2626}
+.box{right:12px;bottom:12px;width:388px;max-height:calc(100vh - 100px);max-height:calc(100dvh - 100px);border:1px solid #dc2626}
+.box.side{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}
 .box.left{right:auto;left:12px}
 .box.side:not(.fold){top:12px}
 .hd{flex:none;display:flex;align-items:center;gap:6px;padding:8px 8px 8px 12px;background:#dc2626;color:#fff;cursor:pointer;user-select:none}
@@ -923,7 +1008,7 @@ a.fl:hover{background:#e5e7eb}
 .pickhint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:#111827;color:#fff;border-radius:999px;padding:8px 15px;font-size:13px;font-weight:700;pointer-events:none;white-space:nowrap;box-shadow:0 10px 30px -10px rgba(0,0,0,.5)}
 .toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);opacity:0;background:#111827;color:#fff;border-radius:999px;padding:9px 16px;font-size:13.5px;font-weight:600;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis;transition:opacity .2s,transform .2s;pointer-events:none;z-index:6}
 .toast.on{opacity:1;transform:translateX(-50%)}
-.mbg{position:absolute;inset:0;z-index:5;background:rgba(15,23,42,.45);pointer-events:auto;display:flex;align-items:flex-start;justify-content:center;padding:12vh 12px 12px}
+.mbg{position:absolute;inset:0;z-index:5;background:rgba(15,23,42,.45);pointer-events:auto;display:flex;align-items:flex-start;justify-content:center;padding:12vh 12px 12px;overflow-y:auto;overscroll-behavior:contain}
 .modal{width:min(460px,100%);background:#fff;border-radius:16px;padding:18px;box-shadow:0 22px 50px -14px rgba(15,23,42,.45)}
 .modal h3{margin:0 0 6px;font-size:16px;font-weight:800}
 .modal p{margin:0 0 12px;font-size:13px;color:#4b5563;line-height:1.55}
@@ -933,8 +1018,38 @@ a.fl:hover{background:#e5e7eb}
 .modal input:focus,.modal textarea:focus{border-color:#dc2626}
 .mr{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:12px}
 .mr .btn{height:40px;padding:0 16px;font-size:13.5px}
+.pins{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.pn{position:absolute;left:0;top:0;width:30px;height:30px;margin:-30px 0 0;border-radius:15px 15px 15px 3px;background:#d97706;color:#fff;font-size:13px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;text-align:center;box-shadow:0 6px 14px -4px rgba(15,23,42,.55),0 0 0 2px #fff;pointer-events:auto;transform-origin:0 100%;transition:transform .15s}
+.pn:hover,.pn.act{transform:scale(1.18)}
+.pn.old{background:#9ca3af}
+.pn.draft{background:#111827;animation:qpp 1.4s ease-out infinite}
+@keyframes qpp{0%{box-shadow:0 6px 14px -4px rgba(15,23,42,.55),0 0 0 2px #fff,0 0 0 2px rgba(217,119,6,.6)}100%{box-shadow:0 6px 14px -4px rgba(15,23,42,.55),0 0 0 2px #fff,0 0 0 16px rgba(217,119,6,0)}}
+.hov{position:absolute;border:2px solid #d97706;background:rgba(217,119,6,.08);border-radius:6px;pointer-events:none}
+.hovtag{position:absolute;max-width:320px;background:#d97706;color:#fff;font-size:12px;font-weight:800;border-radius:6px;padding:2px 8px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.hovtag i{font-style:normal;font-weight:600;opacity:.9}
+.chint{position:absolute;padding:9px 13px;border-radius:12px;background:#111827;color:#fff;font-size:13.5px;font-weight:700;line-height:1.45;white-space:nowrap;box-shadow:0 10px 28px -8px rgba(0,0,0,.5);pointer-events:none;z-index:3}
+.chint b{color:#fcd34d}
+.press{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;pointer-events:none;z-index:3}
+.press svg{display:block;width:56px;height:56px}
+.press circle{fill:none;stroke-width:4}
+.press .bg{stroke:rgba(255,255,255,.9)}
+.press .fg{stroke:#d97706;stroke-dasharray:151;stroke-dashoffset:151;transform:rotate(-90deg);transform-origin:28px 28px}
+.press.run .fg{transition:stroke-dashoffset linear;stroke-dashoffset:0}
+.pc{z-index:4;width:340px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;padding:13px 14px 12px;border:1px solid #d97706}
+.pc .ph{display:flex;align-items:center;gap:8px;margin:0 0 9px}
+.pc .ph b{flex:1;min-width:0;font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc .ph b small{margin-left:6px;font-size:12px;font-weight:600;color:#6b7280}
+.pc .ph .ib{color:#9ca3af}
+.pc .ph .ib:hover{background:#f3f4f6;color:#111827}
+.pc textarea{display:block;width:100%;min-height:88px;max-height:220px;resize:vertical;border:1.5px solid #d97706;border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px;line-height:1.5;background:#fff;color:#111827;outline:none;box-shadow:0 0 0 3px rgba(217,119,6,.12)}
+.pc .pt{font-size:13.5px;line-height:1.55;white-space:pre-wrap;margin:0 0 4px}
+.pc .pm{margin:8px 0 0;font-size:12px;color:#6b7280;line-height:1.5}
+.pc .pr{display:flex;align-items:center;gap:6px;margin-top:10px}
+.pc .pr .sp{flex:1}
 @media (max-width:640px){
-.box,.box.left{left:0;right:0;bottom:0;width:auto;max-height:64vh;border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+.box,.box.left{left:0;right:0;bottom:0;width:auto;max-height:64vh;max-height:64dvh;border-radius:16px 16px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+.pc{left:0!important;right:0;top:auto!important;bottom:0;width:auto;max-width:none;max-height:82vh;max-height:82dvh;border-radius:16px 16px 0 0;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+.chint{display:none}
 .hd .ib[data-act="mobile"],.hd .ib[data-act="split"]{display:none}
 .toast{bottom:auto;top:62px}
 .ask{font-size:15px}
@@ -1015,6 +1130,16 @@ a.fl:hover{background:#e5e7eb}
   }
 
   let app = null;
+  const onSiteEvent = (e) => {
+    if (app) app.siteEvent(e);
+  };
+  const descOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const label = String(el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('placeholder') || el.getAttribute('title') || textOf(el) || '')
+      .replace(/\s+/g, ' ').trim();
+    const kind = KIND[tag] || (el.getAttribute('role') === 'button' ? '버튼' : '요소');
+    return { label, desc: `${kind}${label ? ` '${label.length > 28 ? `${label.slice(0, 27)}…` : label}'` : ''}` };
+  };
 
   const flash = (message) => {
     const host = document.createElement('div');
@@ -1043,6 +1168,12 @@ a.fl:hover{background:#e5e7eb}
       this.focusDraft = false;
       this.picking = false;
       this.pickEl = null;
+      this.pinOpen = null;
+      this.draftEl = null;
+      this.press = null;
+      this.suppressUntil = 0;
+      this.hoverEl = null;
+      this.hoverQ = null;
       this.itemSince = 0;
       this.scrolled = false;
       this.placed = 0;
@@ -1070,6 +1201,7 @@ a.fl:hover{background:#e5e7eb}
       this.onResize = () => {
         this.applyView();
         this.schedule();
+        this.placePc();
       };
       this.onKey = (e) => this.key(e);
       this.onFrameLoad = () => {
@@ -1083,10 +1215,13 @@ a.fl:hover{background:#e5e7eb}
       const host = document.createElement('div');
       host.id = 'qa-review-host';
       host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;margin:0;padding:0;visibility:visible';
+      host.setAttribute('data-lenis-prevent', '');
       const shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = `<style>${CSS_TEXT}</style>
 <div class="root">
   <div class="marks"></div>
+  <div class="pins"></div>
+  <div class="hov" hidden></div><div class="hovtag" hidden></div>
   <section class="card box" role="dialog" aria-label="검수">
     <header class="hd" data-act="fold">
       <span class="brand">검수</span><span class="t"></span><span class="rd" hidden></span><span class="cnt"></span>
@@ -1100,6 +1235,9 @@ a.fl:hover{background:#e5e7eb}
     <div class="body"></div>
     <footer class="ft"><p class="say"></p><div class="acts"></div></footer>
   </section>
+  <section class="card pc" role="dialog" aria-label="고칠 것" hidden></section>
+  <div class="chint" hidden><b>마우스 오른쪽 클릭</b>으로 고칠 곳을 찍어 주세요</div>
+  <div class="press" hidden><svg viewBox="0 0 56 56"><circle class="bg" cx="28" cy="28" r="24"/><circle class="fg" cx="28" cy="28" r="24"/></svg></div>
   <div class="pick" hidden><div class="pickbox" hidden></div><div class="picktag" hidden></div><div class="pickhint">고칠 곳을 누르세요 · Esc 취소</div></div>
   <div class="toast" role="status" aria-live="polite"></div>
   <div class="mbg" hidden><div class="modal" role="dialog" aria-modal="true"></div></div>
@@ -1111,8 +1249,14 @@ a.fl:hover{background:#e5e7eb}
         root: $('.root'), marks: $('.marks'), box: $('.box'), title: $('.hd .t'), round: $('.hd .rd'), cnt: $('.hd .cnt'),
         split: $('[data-act="split"]'), mobile: $('[data-act="mobile"]'), strip: $('.strip'), prog: $('.prog'), body: $('.body'),
         say: $('.say'), acts: $('.acts'), pick: $('.pick'), pickbox: $('.pickbox'), picktag: $('.picktag'), toast: $('.toast'), mbg: $('.mbg'), modal: $('.modal'),
+        pins: $('.pins'), hov: $('.hov'), hovtag: $('.hovtag'), pc: $('.pc'), chint: $('.chint'), press: $('.press'),
       };
       STOP_EVENTS.forEach((type) => this.ui.root.addEventListener(type, (e) => e.stopPropagation()));
+      this.ui.root.addEventListener('wheel', (e) => {
+        if (!e.defaultPrevented || e.ctrlKey) return;
+        const scroller = e.composedPath().find((n) => n && n.nodeType === 1 && this.ui.root.contains(n) && n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY));
+        if (scroller) scroller.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroller.clientHeight : 1);
+      }, { passive: true });
       this.ui.root.addEventListener('click', (e) => this.click(e));
       this.ui.root.addEventListener('input', (e) => {
         if (e.target.dataset && e.target.dataset.role === 'draft') this.draft = e.target.value;
@@ -1208,6 +1352,8 @@ a.fl:hover{background:#e5e7eb}
       this.draft = '';
       this.draftPin = null;
       this.draftFiles = [];
+      this.pinOpen = null;
+      this.draftEl = null;
       // 새 회차는 지난 회차에 보던 자리가 아니라 다시 볼 첫 요청의 첫 확인부터
       const lastRound = saved && saved.spec ? Number(saved.spec.round) || 1 : spec.round;
       const at = this.place(opts.start) || (lastRound < spec.round ? null : this.place(this.state.cur, this.state.chk));
@@ -1238,8 +1384,13 @@ a.fl:hover{background:#e5e7eb}
       this.save();
       this.mount();
       this.changed();
+      this.renderPc();
       if (spec.board) this.serverLoad(true);
       if (this.pending) this.resumeStep();
+      if (!local.text(PRESS_TIP) && attempt(() => matchMedia('(hover: none)').matches, false)) {
+        local.put(PRESS_TIP, '1');
+        setTimeout(() => this.toast('고칠 곳을 꾹 누르면 그 자리에 핀으로 남겨요'), 1600);
+      }
       return this.summary();
     }
 
@@ -1466,6 +1617,9 @@ a.fl:hover{background:#e5e7eb}
         this.draft = '';
         this.draftPin = null;
         this.draftFiles = [];
+        this.pinOpen = null;
+        this.draftEl = null;
+        this.renderPc();
       }
       this.state.cur = u.id;
       this.state.chk = Math.max(0, Math.min(Number(chk) || 0, u.checks.length - 1));
@@ -1543,6 +1697,8 @@ a.fl:hover{background:#e5e7eb}
       this.ui.body.innerHTML = u ? this.bodyHtml(u) : '<p class="empty">검수할 것이 없어요.</p>';
       this.ui.body.scrollTop = keep;
       this.renderFoot(u);
+      const me = this.pinOpen && this.pinOpen.kind === 'new' ? this.ui.pc.querySelector('[data-role="me"]') : null;
+      if (me) me.innerHTML = this.meHtml();
       if (typing || this.focusDraft) {
         const ta = this.ui.body.querySelector('textarea[data-role="draft"]');
         if (ta) {
@@ -1661,7 +1817,7 @@ a.fl:hover{background:#e5e7eb}
         return `<div class="msg${c.sys ? ' sys' : ''}"><div class="mh"><b>${esc(c.by || '검수자')}</b><span>${esc(when(c.at))}</span>`
           + `${c.sys ? '' : `<button class="del" type="button" data-act="del" data-owner="${esc(owner)}" data-cid="${esc(c.id)}" title="지우기" aria-label="지우기">×</button>`}</div>`
           + `<div class="mt">${inline(c.text)}</div>${this.filesHtml(filesOf(c))}${about && u.checks.length > 1 ? `<span class="about">${esc(String(about.title).replace(/\*\*|`/g, ''))}</span>` : ''}`
-          + `${c.pin ? `<button class="pin" type="button" data-act="pin-show" data-cid="${esc(c.id)}">${ICON.pin}${esc(c.pin.path)} · ${esc(c.pin.desc)}</button>` : ''}</div>`;
+          + `${c.pin ? `<button class="pin" type="button" data-act="pin-show" data-cid="${esc(c.id)}">${ICON.pin}${c.pin.no ? `핀 ${esc(c.pin.no)} · ${esc(c.pin.desc)} · ${esc(c.pin.path)}` : `${esc(c.pin.path)} · ${esc(c.pin.desc)}`}</button>` : ''}</div>`;
       }).join('')}</div>`;
     }
 
@@ -1720,7 +1876,7 @@ a.fl:hover{background:#e5e7eb}
     // 박스 아래 — 지금 할 일 한 줄과 누를 버튼(왼쪽은 '고칠 게 있어요' 쪽, 오른쪽이 앞으로 가는 쪽)
     // 3.0.3 — 확인이 여럿이어도 하나씩 넘기지 않는다. [검토 완료]를 누르면 그 요청은 끝(묶인 확인도 모두), 바로 다음 요청으로. 확인은 상자 안 번호로 골라 본다
     foot(u) {
-      if (this.composing) return { say: `어디가 어떻게 다른지 적고 [남기기]를 눌러요. 화면에서 위치를 찍${this.spec.board ? '거나 파일을 붙여' : '어'}도 돼요`, a: ['취소', 'compose-cancel', 'ghost'], b: ['남기기', 'comment', 'red'], noBack: true };
+      if (this.composing) return { say: `어디가 어떻게 다른지 적고 [남기기]를 눌러요. 사이트를 ${this.isPhone() ? '꾹 누르면' : '우클릭하면'} 그 자리에 핀으로 남아요`, a: ['취소', 'compose-cancel', 'ghost'], b: ['남기기', 'comment', 'red'], noBack: true };
       if (u.kind === 'send' || u.kind === 'end') return this.endFoot(u);
       const st = this.statusOf(u);
       const it = u.checks[this.state.chk];
@@ -1784,8 +1940,14 @@ a.fl:hover{background:#e5e7eb}
           this.targets.push({ kind: 'step', step: k + 1, mark, label: mark.label ? `${k + 1} ${mark.label}` : String(k + 1), el: null, matches: 0 });
         }));
       }
+      const fresh = new Set(freshOf(u, this.state.items).map((x) => x.c.id));
       thread.forEach(({ c }) => {
-        if (c.pin) this.targets.push({ kind: 'pin', cid: c.id, page: c.pin.page, mark: { selector: c.pin.selector, text: c.pin.text }, label: '댓글', el: null, matches: 0 });
+        if (c.pin) {
+          this.targets.push({
+            kind: 'pin', cid: c.id, page: c.pin.page, mark: { selector: c.pin.selector, text: c.pin.text }, label: c.pin.no ? `핀 ${c.pin.no}` : '댓글',
+            no: Number(c.pin.no) || 0, rx: c.pin.rx, ry: c.pin.ry, ctx: c.pin.ctx || '', tag: c.pin.tag || '', fresh: fresh.has(c.id), el: null, matches: 0,
+          });
+        }
       });
     }
 
@@ -1818,6 +1980,11 @@ a.fl:hover{background:#e5e7eb}
           t.searched = now;
           let found = findMark(doc, t.mark, ctx);
           if (!found.el && t.kind === 'pin' && t.mark.text) found = findMark(doc, { text: t.mark.text }, ctx);
+          if (t.kind === 'pin' && t.ctx && t.tag && found.el && !inRow(found.el, t.ctx)) {
+            const want = squash(t.mark.text);
+            const list = Array.from(doc.getElementsByTagName(t.tag)).filter((el) => squash(labelOf(el)).includes(want) && isShown(el) && inRow(el, t.ctx));
+            found = { el: list[0] || null, matches: list.length };
+          }
           t.el = found.el;
           t.matches = found.matches;
         });
@@ -1840,6 +2007,14 @@ a.fl:hover{background:#e5e7eb}
     prepareDoc(doc) {
       if (!doc) return;
       this.ensureHide(doc);
+      if (!doc.qaReviewPins && doc.documentElement) {
+        doc.qaReviewPins = true;
+        PIN_EVENTS.forEach((type) => doc.addEventListener(type, onSiteEvent, true));
+        const style = doc.createElement('style');
+        style.id = 'qa-review-press';
+        style.textContent = '.qa-review-pressing,.qa-review-pressing *{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}';
+        (doc.head || doc.documentElement).appendChild(style);
+      }
       const win = doc.defaultView;
       if (!doc.qaReviewBound && win) {
         doc.qaReviewBound = true;
@@ -1904,7 +2079,7 @@ a.fl:hover{background:#e5e7eb}
       const view = { left: off.left, top: off.top, right: off.right, bottom: off.bottom };
       const groups = new Map();
       this.targets.forEach((t) => {
-        if (!t.el || !t.el.isConnected) return;
+        if (!t.el || !t.el.isConnected || (t.kind === 'pin' && t.no)) return;
         const g = groups.get(t.el) || { el: t.el, labels: [], pin: true, flash: false };
         g.labels.push(t.label);
         if (t.kind !== 'pin') g.pin = false;
@@ -2003,6 +2178,8 @@ a.fl:hover{background:#e5e7eb}
       });
       this.markRects = rects;
       this.placeCards();
+      this.drawPins();
+      if (this.hoverEl) this.hover(this.hoverEl.isConnected ? this.hoverEl : null, this.hoverQ);
     }
 
     // 겹쳐 보기에서 박스가 빨간 표시를 가리면 반대쪽으로 옮긴다(나란히 보기·폰은 그대로)
@@ -2100,8 +2277,18 @@ a.fl:hover{background:#e5e7eb}
       } else if (act === 'undrop') {
         this.undrop();
       } else if (act === 'attach') {
-        const inp = this.ui.body.querySelector('input[data-role="file"]');
+        const inp = this.draftArea().querySelector('input[data-role="file"]');
         if (inp) inp.click();
+      } else if (act === 'pin-open') {
+        this.openPinCard(el.dataset.cid);
+      } else if (act === 'pin-cancel') {
+        this.closePc(true);
+      } else if (act === 'pin-close') {
+        this.closePc(false);
+      } else if (act === 'pin-save') {
+        this.savePin();
+      } else if (act === 'pin-del') {
+        this.dropPin();
       } else if (act === 'unfile') {
         this.draftFiles = this.draftFiles.filter((f) => f.id !== el.dataset.fid);
         this.renderFiles();
@@ -2173,6 +2360,11 @@ a.fl:hover{background:#e5e7eb}
 
     key(e) {
       if (e.key !== 'Escape') return;
+      if (this.pinOpen && this.ui.mbg.hidden) {
+        e.preventDefault();
+        this.closePc(true);
+        return;
+      }
       if (this.picking) {
         e.preventDefault();
         this.stopPick();
@@ -2431,7 +2623,7 @@ a.fl:hover{background:#e5e7eb}
         this.toast(this.spec && !this.spec.board ? '대시보드에 연결된 검수만 파일을 붙일 수 있어요' : '여기에는 파일을 붙일 수 없어요');
         return;
       }
-      if (!this.composing) {
+      if (!this.composing && !(this.pinOpen && this.pinOpen.kind === 'new')) {
         this.composing = true;
         this.render();
       }
@@ -2464,7 +2656,7 @@ a.fl:hover{background:#e5e7eb}
       x.upload.onprogress = (e) => {
         if (!e.lengthComputable || !e.total) return;
         f.pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
-        const el = this.ui.body.querySelector(`.fl[data-fid="${f.id}"] .fst`);
+        const el = this.draftArea().querySelector(`.fl[data-fid="${f.id}"] .fst`);
         if (el) el.textContent = `올리는 중 ${f.pct}%`;
       };
       x.onload = () => {
@@ -2482,7 +2674,7 @@ a.fl:hover{background:#e5e7eb}
 
     // 붙인 파일 목록만 다시 그린다(쓰던 글 자리가 흔들리지 않게)
     renderFiles() {
-      const box = this.ui.body.querySelector('[data-role="files"]');
+      const box = this.draftArea().querySelector('[data-role="files"]');
       if (box) box.innerHTML = this.draftFiles.map((f) => this.draftChip(f)).join('');
     }
 
@@ -2501,11 +2693,11 @@ a.fl:hover{background:#e5e7eb}
 
     // 끄는 동안만 점선 칸을 밝힌다(끌기를 멈추면 잠시 뒤 저절로 꺼진다)
     dragOver() {
-      const dz = this.ui.body.querySelector('.dz');
+      const dz = this.draftArea().querySelector('.dz');
       if (dz) dz.classList.add('over');
       clearTimeout(this.dragTimer);
       this.dragTimer = setTimeout(() => {
-        const z = this.ui.body.querySelector('.dz');
+        const z = this.draftArea().querySelector('.dz');
         if (z) z.classList.remove('over');
       }, 180);
     }
@@ -2513,7 +2705,7 @@ a.fl:hover{background:#e5e7eb}
     comment() {
       const u = this.current();
       if (!u) return;
-      const ta = this.ui.body.querySelector('textarea[data-role="draft"]');
+      const ta = this.draftArea().querySelector('textarea[data-role="draft"]');
       const text = String(ta ? ta.value : this.draft).trim();
       if (this.draftFiles.some((f) => f.status === 'up')) {
         this.toast('파일을 올리는 중이에요. 다 올라가면 [남기기]를 눌러 주세요');
@@ -2529,7 +2721,8 @@ a.fl:hover{background:#e5e7eb}
       this.askName(() => {
         const e = this.entry(u.key);
         const it = this.check();
-        const c = { id: uid(), by: this.name() || '검수자', at: Date.now(), round: this.spec.round, text, pin: this.draftPin || null };
+        const pin = this.draftPin ? Object.assign({}, this.draftPin, { no: this.nextPinNo() }) : null;
+        const c = { id: uid(), by: this.name() || '검수자', at: Date.now(), round: this.spec.round, text, pin };
         if (files.length) c.files = files;
         if (it && u.kind !== 'check') c.check = it.id;
         e.comments = (e.comments || []).concat([c]);
@@ -2540,11 +2733,16 @@ a.fl:hover{background:#e5e7eb}
         this.draftPin = null;
         this.draftFiles = [];
         this.composing = false;
+        this.pinOpen = null;
+        this.draftEl = null;
+        if (pin) local.put(PINNED, '1');
         this.targetsFor = '';
         this.save();
+        this.renderPc();
         this.render();
         this.tick();
-        this.toast(failed ? `고칠 것으로 남겼어요 · 못 올린 파일 ${failed}개는 빠졌어요` : '고칠 것으로 남겼어요');
+        const said = pin ? `핀 ${pin.no}을 고칠 것으로 남겼어요` : '고칠 것으로 남겼어요';
+        this.toast(failed ? `${said} · 못 올린 파일 ${failed}개는 빠졌어요` : said);
       });
     }
 
@@ -2681,6 +2879,448 @@ a.fl:hover{background:#e5e7eb}
       }
     }
 
+    siteEvent(e) {
+      if (!this.spec || !this.host.isConnected) return;
+      const path = e.composedPath ? e.composedPath() : [];
+      if (path.includes(this.host)) {
+        if (e.type === 'pointermove') this.hover(null);
+        return;
+      }
+      const node = e.target;
+      const doc = node && node.nodeType === 9 ? node : node && node.ownerDocument;
+      if (!doc || doc !== this.doc()) return;
+      const t = e.type;
+      if (t === 'click') {
+        if (Date.now() < this.suppressUntil) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+      if (t === 'selectstart') {
+        if (this.press) e.preventDefault();
+        return;
+      }
+      if (t === 'mouseout') {
+        if (!e.relatedTarget) this.hover(null);
+        return;
+      }
+      if (this.picking) return;
+      if (t === 'pointermove') {
+        if (this.press) {
+          if (Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > 10) this.cancelPress();
+          return;
+        }
+        if (e.pointerType === 'mouse') this.hoverAt(doc, e.clientX, e.clientY);
+        return;
+      }
+      if (t === 'contextmenu') {
+        if (e.shiftKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.press) {
+          if (!this.press.fired) this.firePress();
+          return;
+        }
+        const el = this.targetIn(doc, e.clientX, e.clientY);
+        if (el) this.openPin(el, e.clientX, e.clientY);
+        return;
+      }
+      if (t === 'pointerdown') {
+        if (e.pointerType !== 'mouse' && e.isPrimary !== false) this.startPress(doc, e);
+        return;
+      }
+      if ((t === 'pointerup' || t === 'pointercancel') && this.press && !this.press.fired) this.cancelPress();
+    }
+
+    targetIn(doc, x, y) {
+      const el = attempt(() => doc.elementFromPoint(x, y), null);
+      if (!el || el === doc.body || el === doc.documentElement || el === this.host) return null;
+      const pick = el.closest(CLICKABLE) || el.closest(MEANINGFUL);
+      if (pick && pick !== doc.body) {
+        const r = pick.getBoundingClientRect();
+        const w = doc.defaultView;
+        if (r.width * r.height < w.innerWidth * w.innerHeight * 0.7) return pick;
+      }
+      return el;
+    }
+
+    toTop(doc, x, y) {
+      if (doc === document) return { x, y };
+      const off = this.frameRect();
+      return { x: x + off.left, y: y + off.top };
+    }
+
+    hoverAt(doc, x, y) {
+      this.hoverQ = { doc, x, y };
+      if (this.hoverRaf) return;
+      this.hoverRaf = requestAnimationFrame(() => {
+        this.hoverRaf = 0;
+        const q = this.hoverQ;
+        if (!q || this.press || q.doc !== this.doc()) return;
+        const busy = this.pinOpen || this.picking || !this.ui.mbg.hidden;
+        this.hover(busy ? null : this.targetIn(q.doc, q.x, q.y), q);
+      });
+    }
+
+    hover(el, q) {
+      const ui = this.ui;
+      this.hoverEl = el || null;
+      if (!el) {
+        this.hoverQ = null;
+        ui.hov.hidden = true;
+        ui.hovtag.hidden = true;
+        ui.chint.hidden = true;
+        return;
+      }
+      const off = this.frameRect();
+      const r = el.getBoundingClientRect();
+      const left = r.left + off.left;
+      const top = r.top + off.top;
+      Object.assign(ui.hov.style, { left: `${left - 3}px`, top: `${top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` });
+      ui.hov.hidden = false;
+      const tag = `${esc(descOf(el).desc)} <i>· 우클릭해서 고칠 것 남기기</i>`;
+      if (ui.hovtag.innerHTML !== tag) ui.hovtag.innerHTML = tag;
+      ui.hovtag.hidden = false;
+      const tw = ui.hovtag.offsetWidth;
+      const tagTop = top - 25 < off.top + 4 ? top + r.height + 5 : top - 25;
+      ui.hovtag.style.left = `${Math.max(off.left + 4, Math.min(left - 3, off.right - tw - 4))}px`;
+      ui.hovtag.style.top = `${Math.max(off.top + 4, Math.min(tagTop, off.bottom - 24))}px`;
+      if (q && !local.text(PINNED) && !this.isPhone()) {
+        const hint = ui.chint;
+        hint.hidden = false;
+        const w = hint.offsetWidth;
+        const h = hint.offsetHeight;
+        const px = q.x + off.left;
+        const py = q.y + off.top;
+        let hx = px + 18;
+        let hy = py + 22;
+        if (hx + w > innerWidth - 10) hx = px - w - 18;
+        if (hy + h > innerHeight - 10) hy = py - h - 16;
+        hint.style.left = `${Math.max(10, hx)}px`;
+        hint.style.top = `${Math.max(10, hy)}px`;
+      } else {
+        ui.chint.hidden = true;
+      }
+    }
+
+    startPress(doc, e) {
+      if (this.pinOpen || this.picking || !this.ui.mbg.hidden) return;
+      const el = this.targetIn(doc, e.clientX, e.clientY);
+      if (!el) return;
+      this.cancelPress();
+      const at = this.toTop(doc, e.clientX, e.clientY);
+      const press = { doc, el, x: e.clientX, y: e.clientY, fired: false };
+      const ring = this.ui.press;
+      ring.style.left = `${at.x}px`;
+      ring.style.top = `${at.y}px`;
+      ring.classList.remove('run');
+      ring.hidden = false;
+      ring.querySelector('.fg').style.transitionDuration = `${LONG_PRESS_MS}ms`;
+      attempt(() => ring.getBoundingClientRect(), null);
+      ring.classList.add('run');
+      attempt(() => doc.documentElement.classList.add('qa-review-pressing'), null);
+      press.timer = setTimeout(() => this.firePress(), LONG_PRESS_MS);
+      this.press = press;
+    }
+
+    firePress() {
+      const press = this.press;
+      if (!press || press.fired) return;
+      clearTimeout(press.timer);
+      press.fired = true;
+      this.ui.press.hidden = true;
+      this.ui.press.classList.remove('run');
+      if (navigator.vibrate) attempt(() => navigator.vibrate(12), null);
+      this.suppressUntil = Date.now() + 900;
+      this.openPin(press.el, press.x, press.y);
+      setTimeout(() => {
+        attempt(() => press.doc.documentElement.classList.remove('qa-review-pressing'), null);
+        if (this.press === press) this.press = null;
+      }, 900);
+    }
+
+    cancelPress() {
+      const press = this.press;
+      if (!press) return;
+      clearTimeout(press.timer);
+      this.ui.press.hidden = true;
+      this.ui.press.classList.remove('run');
+      attempt(() => press.doc.documentElement.classList.remove('qa-review-pressing'), null);
+      this.press = null;
+    }
+
+    openPin(el, x, y) {
+      const u = this.current();
+      if (!u || u.kind === 'send' || u.kind === 'end') {
+        this.toast('고칠 것은 요청 장을 보면서 남겨 주세요');
+        return;
+      }
+      if (this.statusOf(u) === 'drop') {
+        this.toast('삭제한 요청이에요. [되살리기]를 누른 뒤 남겨 주세요');
+        return;
+      }
+      if (!this.ui.mbg.hidden || !el.isConnected) return;
+      if (this.pinOpen && this.pinOpen.kind === 'view') this.pinOpen = null;
+      this.hover(null);
+      const r = el.getBoundingClientRect();
+      const win = el.ownerDocument.defaultView;
+      const ratio = (v, size) => (size ? Math.round(Math.min(1, Math.max(0, v / size)) * 1000) / 1000 : 0.5);
+      this.draftPin = Object.assign(this.describe(el), {
+        tag: el.tagName.toLowerCase(),
+        ctx: repeated(el) ? rowText(el) : '',
+        rx: ratio(x - r.left, r.width),
+        ry: ratio(y - r.top, r.height),
+        where: whereIn(el),
+        env: Object.assign({ w: win.innerWidth, h: win.innerHeight, mode: this.shell ? this.mode : '' }, deviceNow()),
+      });
+      this.draftEl = el;
+      const wasOpen = this.composing || (this.pinOpen && this.pinOpen.kind === 'new');
+      this.composing = false;
+      this.pinOpen = { kind: 'new' };
+      this.render();
+      this.renderPc();
+      this.drawPins();
+      if (wasOpen) this.toast('핀 자리를 옮겼어요');
+    }
+
+    draftArea() {
+      return this.pinOpen && this.pinOpen.kind === 'new' ? this.ui.pc : this.ui.body;
+    }
+
+    meHtml() {
+      const nm = this.name();
+      return nm ? `<span class="me">${esc(nm)}<button type="button" data-act="rename">바꾸기</button></span>` : '';
+    }
+
+    findComment(cid) {
+      const u = this.current();
+      const hit = u ? threadOf(u, this.state.items).find((x) => x.c.id === cid) : null;
+      if (!hit) return null;
+      return Object.assign({ fresh: freshOf(u, this.state.items).some((x) => x.c.id === cid) }, hit);
+    }
+
+    renderPc() {
+      const pc = this.ui.pc;
+      const o = this.pinOpen;
+      if (!o || !this.spec) {
+        pc.hidden = true;
+        pc.innerHTML = '';
+        return;
+      }
+      const close = (act) => `<button class="ib" type="button" data-act="${act}" title="닫기" aria-label="닫기">${ICON.close}</button>`;
+      if (o.kind === 'new') {
+        const u = this.current();
+        const p = this.draftPin || {};
+        const dz = this.spec.board
+          ? `<button class="dz" type="button" data-act="attach">${CLIP}<span>파일을 끌어다 놓거나 눌러서 고르세요<small>화면 캡처는 붙여 넣어도 돼요</small></span></button>`
+            + `<input type="file" multiple hidden data-role="file"><div class="fls" data-role="files">${this.draftFiles.map((f) => this.draftChip(f)).join('')}</div>`
+          : '';
+        const title = oneLine(u ? u.title : '');
+        pc.innerHTML = `<div class="ph"><b>고칠 것 남기기<small>${esc(p.desc || '')}</small></b>${close('pin-cancel')}</div>`
+          + `<textarea data-role="draft" rows="4" placeholder="어디가 어떻게 다른지 적어 주세요">${esc(this.draft)}</textarea>${dz}`
+          + `<p class="pm">'${esc(title.length > 34 ? `${title.slice(0, 33)}…` : title)}' 요청의 고칠 것으로 남아요</p>`
+          + `<div class="pr"><span data-role="me">${this.meHtml()}</span><span class="sp"></span><button class="btn ghost sm" type="button" data-act="pin-cancel">취소</button><button class="btn red sm" type="button" data-act="comment">남기기</button></div>`;
+      } else {
+        const hit = this.findComment(o.cid);
+        if (!hit || !hit.c.pin) {
+          this.pinOpen = null;
+          pc.hidden = true;
+          pc.innerHTML = '';
+          return;
+        }
+        const { c } = hit;
+        const edit = hit.fresh && !c.sys;
+        pc.innerHTML = `<div class="ph"><b>핀 ${esc(c.pin.no)}<small>${esc(c.pin.desc || '')}</small></b>${close('pin-close')}</div>`
+          + `<p class="pm" style="margin:0 0 8px">${esc(c.by || '검수자')} · ${esc(when(c.at))}${edit ? '' : ' · AI에게 보낸 것'}</p>`
+          + (edit ? `<textarea data-role="pinedit" rows="4">${esc(c.text)}</textarea>` : `<p class="pt">${inline(c.text)}</p>`)
+          + this.filesHtml(filesOf(c))
+          + `<div class="pr">${edit ? '<button class="btn outline del sm" type="button" data-act="pin-del">지우기</button>' : ''}<span class="sp"></span>`
+          + `<button class="btn ghost sm" type="button" data-act="pin-close">닫기</button>${edit ? '<button class="btn dark sm" type="button" data-act="pin-save">저장</button>' : ''}</div>`;
+      }
+      pc.hidden = false;
+      this.placePc();
+      const ta = pc.querySelector('textarea');
+      if (ta && o.kind === 'new') {
+        attempt(() => ta.focus({ preventScroll: true }), null);
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+    }
+
+    pinPoint() {
+      const o = this.pinOpen;
+      if (!o) return null;
+      if (o.kind === 'new') return this.draftEl && this.draftEl.isConnected && this.draftPin ? this.pointIn(this.draftEl, this.draftPin.rx, this.draftPin.ry) : null;
+      const t = this.targets.find((x) => x.kind === 'pin' && x.cid === o.cid);
+      return t && t.el && t.el.isConnected ? this.pointIn(t.el, t.rx, t.ry) : null;
+    }
+
+    placePc() {
+      const pc = this.ui.pc;
+      if (!pc || pc.hidden) return;
+      if (this.isPhone()) {
+        const vv = window.visualViewport;
+        pc.style.bottom = `${vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0}px`;
+        return;
+      }
+      pc.style.bottom = '';
+      const at = this.pinPoint() || { x: innerWidth / 2, y: innerHeight / 3 };
+      const w = pc.offsetWidth;
+      const h = pc.offsetHeight;
+      const box = this.ui.box.getBoundingClientRect();
+      const hit = (l, t) => l < box.right && l + w > box.left && t < box.bottom && t + h > box.top;
+      const fit = (l) => Math.max(12, Math.min(l, innerWidth - w - 12));
+      const top = Math.max(12, Math.min(at.y - 18, innerHeight - h - 12));
+      let left = fit(at.x + 18);
+      if (left < at.x || hit(left, top)) {
+        const flip = fit(at.x - w - 18);
+        if (!hit(flip, top) || hit(left, top)) left = flip;
+      }
+      pc.style.left = `${left}px`;
+      pc.style.top = `${top}px`;
+    }
+
+    pointIn(el, rx, ry) {
+      if (!isShown(el)) return null;
+      const r = el.getBoundingClientRect();
+      const lx = r.left + (rx == null ? 0.5 : rx) * r.width;
+      const ly = r.top + (ry == null ? 0.5 : ry) * r.height;
+      const clip = clipBox(el);
+      const win = viewOf(el);
+      if (lx < Math.max(0, clip.left) - 1 || lx > Math.min(win.innerWidth, clip.right) + 1 || ly < Math.max(0, clip.top) - 1 || ly > Math.min(win.innerHeight, clip.bottom) + 1) return null;
+      const off = el.ownerDocument === document ? { left: 0, top: 0 } : this.frameRect();
+      return { x: lx + off.left, y: ly + off.top };
+    }
+
+    drawPins() {
+      if (!this.ui || !this.spec) return;
+      const want = [];
+      const now = Date.now();
+      this.targets.forEach((t) => {
+        if (t.kind !== 'pin' || !t.no || !t.el || !t.el.isConnected) return;
+        const at = this.pointIn(t.el, t.rx, t.ry);
+        if (!at) return;
+        const act = Boolean((this.pinOpen && this.pinOpen.cid === t.cid) || (t.flash && t.flash > now));
+        want.push({ key: t.cid, no: t.no, x: at.x, y: at.y, old: !t.fresh, act });
+      });
+      if (this.pinOpen && this.pinOpen.kind === 'new' && this.draftEl && this.draftEl.isConnected && this.draftPin) {
+        const at = this.pointIn(this.draftEl, this.draftPin.rx, this.draftPin.ry);
+        if (at) want.push({ key: '__draft', no: '+', x: at.x, y: at.y, draft: true });
+      }
+      const nodes = this.pinNodes || (this.pinNodes = new Map());
+      const keep = new Set();
+      want.forEach((w) => {
+        let n = nodes.get(w.key);
+        if (!n) {
+          n = document.createElement('button');
+          n.type = 'button';
+          this.ui.pins.appendChild(n);
+          nodes.set(w.key, n);
+        }
+        keep.add(w.key);
+        const cls = `pn${w.draft ? ' draft' : ''}${w.old ? ' old' : ''}${w.act ? ' act' : ''}`;
+        if (n.className !== cls) n.className = cls;
+        if (w.draft) {
+          n.tabIndex = -1;
+          n.setAttribute('aria-label', '새 핀');
+        } else {
+          n.dataset.act = 'pin-open';
+          n.dataset.cid = w.key;
+          n.setAttribute('aria-label', `핀 ${w.no}`);
+        }
+        if (n.textContent !== String(w.no)) n.textContent = String(w.no);
+        n.style.left = `${Math.round(w.x)}px`;
+        n.style.top = `${Math.round(w.y)}px`;
+      });
+      nodes.forEach((n, key) => {
+        if (!keep.has(key)) {
+          n.remove();
+          nodes.delete(key);
+        }
+      });
+    }
+
+    openPinCard(cid) {
+      if (!cid) return;
+      if (this.pinOpen && this.pinOpen.kind === 'new' && (String(this.draft).trim() || this.draftFiles.length)) {
+        this.toast('쓰던 고칠 것을 먼저 남기거나 취소해 주세요');
+        return;
+      }
+      if (!this.findComment(cid)) return;
+      if (this.pinOpen && this.pinOpen.kind === 'new') {
+        this.draftPin = null;
+        this.draftEl = null;
+      }
+      this.pinOpen = { kind: 'view', cid };
+      this.renderPc();
+      this.drawPins();
+    }
+
+    closePc(discard) {
+      const o = this.pinOpen;
+      this.pinOpen = null;
+      if (o && o.kind === 'new' && discard) {
+        this.draftPin = null;
+        this.draftEl = null;
+        this.draft = '';
+        this.draftFiles = [];
+      }
+      this.renderPc();
+      this.drawPins();
+      this.render();
+    }
+
+    savePin() {
+      const o = this.pinOpen;
+      const hit = o && o.kind === 'view' ? this.findComment(o.cid) : null;
+      if (!hit || !hit.fresh) {
+        this.closePc(false);
+        return;
+      }
+      const ta = this.ui.pc.querySelector('textarea[data-role="pinedit"]');
+      const text = String(ta ? ta.value : '').trim();
+      if (!text && !filesOf(hit.c).length) {
+        this.toast('고칠 점을 적어 주세요');
+        if (ta) ta.focus();
+        return;
+      }
+      if (text === String(hit.c.text || '').trim()) {
+        this.closePc(false);
+        return;
+      }
+      const e = this.entry(hit.owner);
+      const next = Object.assign({}, hit.c, { id: uid(), text, ed: Date.now() });
+      e.comments = (e.comments || []).filter((x) => x.id !== hit.c.id).concat([next]);
+      e.del = Array.from(new Set([].concat(e.del || [], [hit.c.id])));
+      e.at = Date.now();
+      this.targetsFor = '';
+      this.pinOpen = null;
+      this.save();
+      this.renderPc();
+      this.render();
+      this.tick();
+      this.toast(`핀 ${hit.c.pin.no} 고친 말을 저장했어요`);
+    }
+
+    dropPin() {
+      const o = this.pinOpen;
+      const hit = o && o.kind === 'view' ? this.findComment(o.cid) : null;
+      if (!hit) return;
+      this.closePc(false);
+      this.deleteComment(hit.owner, hit.c.id);
+    }
+
+    nextPinNo() {
+      let max = 0;
+      Object.keys(this.state.items).forEach((key) => {
+        const e = this.state.items[key];
+        ((e && e.comments) || []).forEach((c) => {
+          if (c && c.pin && Number(c.pin.no) > max) max = Number(c.pin.no);
+        });
+      });
+      return max + 1;
+    }
+
     startPick() {
       this.picking = true;
       this.pickEl = null;
@@ -2743,17 +3383,14 @@ a.fl:hover{background:#e5e7eb}
     }
 
     describe(el) {
-      const tag = el.tagName.toLowerCase();
-      const label = String(el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('placeholder') || el.getAttribute('title') || textOf(el) || '')
-        .replace(/\s+/g, ' ').trim();
-      const kind = KIND[tag] || '요소';
+      const d = descOf(el);
       const href = this.href();
       return {
         page: href,
         path: shortUrl(href),
         selector: selectorFor(el),
-        text: label.slice(0, 60),
-        desc: `${kind}${label ? ` '${label.length > 28 ? `${label.slice(0, 27)}…` : label}'` : ''}`,
+        text: d.label.slice(0, 60),
+        desc: d.desc,
       };
     }
 
@@ -2850,6 +3487,9 @@ a.fl:hover{background:#e5e7eb}
     // 자리만 옮긴다 — 같은 주소 화면이면 창 안에서 옮기고, 다른 주소(운영↔개발기)면 저절로 넘어가지 않고 [… 화면으로 가기]를 띄운다
     settle(n) {
       this.composing = false;
+      this.pinOpen = null;
+      this.draftEl = null;
+      this.renderPc();
       this.state.cur = n.id;
       this.state.chk = 0;
       const it = n.checks[0];
